@@ -7,22 +7,27 @@ import pandas as pd
 import streamlit as st
 import matplotlib.pyplot as plt
 
+from sklearn.base import clone
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler
+
 from sklearn.model_selection import (
     train_test_split,
     GroupKFold,
     StratifiedKFold
 )
+
 from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
 from sklearn.neighbors import KNeighborsClassifier
+
 from sklearn.ensemble import (
     RandomForestClassifier,
     VotingClassifier,
     StackingClassifier
 )
+
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
@@ -35,13 +40,8 @@ from sklearn.metrics import (
     roc_curve
 )
 
-try:
-    from xgboost import XGBClassifier
-except ImportError:
-    st.error("XGBoost is missing. Run: pip install xgboost")
-    st.stop()
-
 warnings.filterwarnings("ignore")
+
 
 # =====================================================
 # PAGE CONFIGURATION
@@ -53,8 +53,27 @@ st.set_page_config(
     layout="wide"
 )
 
+
+# =====================================================
+# XGBOOST
+# =====================================================
+
+try:
+    from xgboost import XGBClassifier
+except ImportError:
+    st.error(
+        "XGBoost is missing. Run: pip install xgboost"
+    )
+    st.stop()
+
+
+# =====================================================
+# CUSTOM CSS
+# =====================================================
+
 st.markdown("""
 <style>
+
 .stApp {
     background-color: #ffffff;
     color: #24364b;
@@ -134,17 +153,40 @@ section[data-testid="stSidebar"] * {
 # =====================================================
 
 UCI_COLUMNS = [
-    "name", "MDVP:Fo(Hz)", "MDVP:Fhi(Hz)", "MDVP:Flo(Hz)",
-    "MDVP:Jitter(%)", "MDVP:Jitter(Abs)", "MDVP:RAP",
-    "MDVP:PPQ", "Jitter:DDP", "MDVP:Shimmer",
-    "MDVP:Shimmer(dB)", "Shimmer:APQ3", "Shimmer:APQ5",
-    "MDVP:APQ", "Shimmer:DDA", "NHR", "HNR", "status",
-    "RPDE", "DFA", "spread1", "spread2", "D2", "PPE"
+    "name",
+    "MDVP:Fo(Hz)",
+    "MDVP:Fhi(Hz)",
+    "MDVP:Flo(Hz)",
+    "MDVP:Jitter(%)",
+    "MDVP:Jitter(Abs)",
+    "MDVP:RAP",
+    "MDVP:PPQ",
+    "Jitter:DDP",
+    "MDVP:Shimmer",
+    "MDVP:Shimmer(dB)",
+    "Shimmer:APQ3",
+    "Shimmer:APQ5",
+    "MDVP:APQ",
+    "Shimmer:DDA",
+    "NHR",
+    "HNR",
+    "status",
+    "RPDE",
+    "DFA",
+    "spread1",
+    "spread2",
+    "D2",
+    "PPE"
 ]
 
 IGNORE = {
-    "name", "status", "subject_id", "subject",
-    "patient_id", "id", "group"
+    "name",
+    "status",
+    "subject_id",
+    "subject",
+    "patient_id",
+    "id",
+    "group"
 }
 
 MODEL_NAMES = [
@@ -176,7 +218,8 @@ DEFAULTS = {
     "test_evaluations": {},
     "cv_results": {},
     "cv_details": {},
-    "shap_result": None
+    "shap_result": None,
+    "single_result": None
 }
 
 for key, value in DEFAULTS.items():
@@ -197,6 +240,7 @@ def reset_models():
     st.session_state.cv_results = {}
     st.session_state.cv_details = {}
     st.session_state.shap_result = None
+    st.session_state.single_result = None
 
 
 # =====================================================
@@ -226,7 +270,10 @@ def read_data(file):
         for c in df.columns
     ]
 
-    normalized = [str(c).strip().lower() for c in df.columns]
+    normalized = [
+        str(c).strip().lower()
+        for c in df.columns
+    ]
 
     if df.shape[1] == 24 and "status" not in normalized:
         df.columns = UCI_COLUMNS
@@ -265,7 +312,9 @@ def get_groups(df):
 
         groups = df[subject_col].astype(str).str.strip()
 
-        if groups.isna().any() or groups.isin(["", "nan", "None"]).any():
+        if groups.str.lower().isin(
+            ["", "nan", "none", "null"]
+        ).any():
             return None
 
         return groups
@@ -290,22 +339,33 @@ def prepare_data(df, require_target=True):
     target = get_status_col(df)
 
     if require_target and target is None:
-        raise ValueError("Dataset must contain a status column.")
+        raise ValueError(
+            "Dataset must contain a status column."
+        )
 
     y = None
 
     if target is not None:
 
-        y = pd.to_numeric(df[target], errors="coerce")
+        y = pd.to_numeric(
+            df[target],
+            errors="coerce"
+        )
 
         if y.isna().any():
-            raise ValueError("Invalid or missing status values.")
+            raise ValueError(
+                "Invalid or missing status values."
+            )
 
         if not set(y.unique()).issubset({0, 1}):
-            raise ValueError("Status must contain only 0 and 1.")
+            raise ValueError(
+                "Status must contain only 0 and 1."
+            )
 
         if require_target and set(y.unique()) != {0, 1}:
-            raise ValueError("Training data must contain both classes.")
+            raise ValueError(
+                "Training data must contain both classes."
+            )
 
         y = y.astype(int)
 
@@ -320,15 +380,25 @@ def prepare_data(df, require_target=True):
     ).copy()
 
     for col in X.columns:
-        X[col] = pd.to_numeric(X[col], errors="coerce")
+        X[col] = pd.to_numeric(
+            X[col],
+            errors="coerce"
+        )
 
-    X = X.dropna(axis=1, how="all")
+    X = X.dropna(
+        axis=1,
+        how="all"
+    )
 
     if X.empty:
-        raise ValueError("No numeric features found.")
+        raise ValueError(
+            "No numeric features found."
+        )
 
     if X.isna().all(axis=1).any():
-        raise ValueError("Some rows have no usable numeric features.")
+        raise ValueError(
+            "Some rows have no usable numeric features."
+        )
 
     groups = get_groups(df)
 
@@ -343,7 +413,9 @@ def align_features(X, features):
         if col not in X.columns:
             X[col] = np.nan
 
-    X = X.reindex(columns=features)
+    X = X.reindex(
+        columns=features
+    )
 
     return X
 
@@ -355,9 +427,18 @@ def align_features(X, features):
 def make_scaled(model):
 
     return Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler()),
-        ("model", model)
+        (
+            "imputer",
+            SimpleImputer(strategy="median")
+        ),
+        (
+            "scaler",
+            StandardScaler()
+        ),
+        (
+            "model",
+            model
+        )
     ])
 
 
@@ -366,14 +447,16 @@ def build_models(y):
     class_counts = pd.Series(y).value_counts()
 
     if len(class_counts) != 2:
-        raise ValueError("Both classes are required for training.")
+        raise ValueError(
+            "Both classes are required for training."
+        )
 
     min_class = int(class_counts.min())
 
     if min_class < 2:
         raise ValueError(
-            "At least two samples from each class are required "
-            "for Stacking."
+            "At least two samples from each class "
+            "are required for Stacking."
         )
 
     inner_cv = min(3, min_class)
@@ -401,7 +484,10 @@ def build_models(y):
         (
             "rf",
             Pipeline([
-                ("imputer", SimpleImputer(strategy="median")),
+                (
+                    "imputer",
+                    SimpleImputer(strategy="median")
+                ),
                 (
                     "model",
                     RandomForestClassifier(
@@ -441,7 +527,10 @@ def build_models(y):
         ),
 
         "Random Forest": Pipeline([
-            ("imputer", SimpleImputer(strategy="median")),
+            (
+                "imputer",
+                SimpleImputer(strategy="median")
+            ),
             (
                 "model",
                 RandomForestClassifier(
@@ -453,7 +542,10 @@ def build_models(y):
         ]),
 
         "XGBoost": Pipeline([
-            ("imputer", SimpleImputer(strategy="median")),
+            (
+                "imputer",
+                SimpleImputer(strategy="median")
+            ),
             (
                 "model",
                 XGBClassifier(
@@ -498,12 +590,16 @@ def build_models(y):
 def train_all(X, y):
 
     fitted = {}
+
     models = build_models(y)
 
     for name, model in models.items():
 
-        model.fit(X, y)
-        fitted[name] = model
+        fitted_model = clone(model)
+
+        fitted_model.fit(X, y)
+
+        fitted[name] = fitted_model
 
     return fitted
 
@@ -517,6 +613,7 @@ def positive_probability(model, X):
     try:
 
         probabilities = model.predict_proba(X)
+
         classes = list(model.classes_)
 
         if 1 not in classes:
@@ -538,7 +635,10 @@ def hard_vote_score(model, X):
             fitted_model.predict(X).astype(float)
         )
 
-    return np.mean(votes, axis=0)
+    return np.mean(
+        votes,
+        axis=0
+    )
 
 
 def score_vector(model, X, name):
@@ -552,7 +652,10 @@ def score_vector(model, X, name):
 def confidence_vector(pred, score):
 
     if score is None:
-        return np.full(len(pred), np.nan)
+        return np.full(
+            len(pred),
+            np.nan
+        )
 
     return np.where(
         np.asarray(pred) == 1,
@@ -575,7 +678,10 @@ def metric_dict(y, pred, score=None):
     if score is not None and len(np.unique(y)) == 2:
 
         try:
-            auc = roc_auc_score(y, score)
+            auc = roc_auc_score(
+                y,
+                score
+            )
         except Exception:
             pass
 
@@ -584,20 +690,29 @@ def metric_dict(y, pred, score=None):
         "Accuracy": accuracy_score(y, pred),
 
         "Precision": precision_score(
-            y, pred, zero_division=0
+            y,
+            pred,
+            zero_division=0
         ),
 
         "Recall": recall_score(
-            y, pred, zero_division=0
+            y,
+            pred,
+            zero_division=0
         ),
 
         "F1-Score": f1_score(
-            y, pred, zero_division=0
+            y,
+            pred,
+            zero_division=0
         ),
 
         "ROC-AUC": auc,
 
-        "MCC": matthews_corrcoef(y, pred)
+        "MCC": matthews_corrcoef(
+            y,
+            pred
+        )
     }
 
 
@@ -615,7 +730,10 @@ def run_random_split(X, y):
         stratify=y
     )
 
-    models = train_all(Xtr, ytr)
+    models = train_all(
+        Xtr,
+        ytr
+    )
 
     rows = []
     details = {}
@@ -623,7 +741,12 @@ def run_random_split(X, y):
     for name, model in models.items():
 
         pred = model.predict(Xte).astype(int)
-        score = score_vector(model, Xte, name)
+
+        score = score_vector(
+            model,
+            Xte,
+            name
+        )
 
         rows.append({
             "Model": name,
@@ -636,7 +759,10 @@ def run_random_split(X, y):
             "score": score
         }
 
-    return pd.DataFrame(rows), details
+    return (
+        pd.DataFrame(rows),
+        details
+    )
 
 
 # =====================================================
@@ -647,8 +773,8 @@ def run_subject_cv(X, y, groups):
 
     if groups is None:
         raise ValueError(
-            "Subject IDs not found. Provide subject_id or "
-            "name values containing S-number."
+            "Subject IDs not found. Provide subject_id "
+            "or name values containing S-number."
         )
 
     if groups.nunique() < 5:
@@ -657,13 +783,22 @@ def run_subject_cv(X, y, groups):
             "for 5-fold GroupKFold."
         )
 
-    cv = GroupKFold(n_splits=5)
+    cv = GroupKFold(
+        n_splits=5
+    )
 
     oof = {
 
         name: {
-            "pred": np.full(len(y), -1, dtype=int),
-            "score": np.full(len(y), np.nan)
+            "pred": np.full(
+                len(y),
+                -1,
+                dtype=int
+            ),
+            "score": np.full(
+                len(y),
+                np.nan
+            )
         }
 
         for name in MODEL_NAMES
@@ -682,8 +817,13 @@ def run_subject_cv(X, y, groups):
         ytr = y.iloc[train_idx]
         yte = y.iloc[test_idx]
 
-        train_groups = set(groups.iloc[train_idx])
-        test_groups = set(groups.iloc[test_idx])
+        train_groups = set(
+            groups.iloc[train_idx]
+        )
+
+        test_groups = set(
+            groups.iloc[test_idx]
+        )
 
         if train_groups.intersection(test_groups):
             raise RuntimeError(
@@ -692,15 +832,26 @@ def run_subject_cv(X, y, groups):
 
         if ytr.nunique() != 2:
             raise ValueError(
-                f"Fold {fold}: training data does not contain both classes."
+                f"Fold {fold}: training data does not "
+                "contain both classes."
             )
 
-        fitted = train_all(Xtr, ytr)
+        fitted = train_all(
+            Xtr,
+            ytr
+        )
 
         for name, model in fitted.items():
 
-            pred = model.predict(Xte).astype(int)
-            score = score_vector(model, Xte, name)
+            pred = model.predict(
+                Xte
+            ).astype(int)
+
+            score = score_vector(
+                model,
+                Xte,
+                name
+            )
 
             oof[name]["pred"][test_idx] = pred
 
@@ -716,7 +867,11 @@ def run_subject_cv(X, y, groups):
                 "Train Subjects": len(train_groups),
                 "Test Subjects": len(test_groups),
 
-                **metric_dict(yte, pred, score)
+                **metric_dict(
+                    yte,
+                    pred,
+                    score
+                )
             })
 
     fold_df = pd.DataFrame(fold_rows)
@@ -727,6 +882,7 @@ def run_subject_cv(X, y, groups):
     for name in MODEL_NAMES:
 
         pred = oof[name]["pred"]
+
         valid = pred >= 0
 
         score = oof[name]["score"]
@@ -779,7 +935,8 @@ def show_metrics(df):
     ]
 
     available = [
-        c for c in numeric_cols if c in df.columns
+        c for c in numeric_cols
+        if c in df.columns
     ]
 
     st.dataframe(
@@ -796,7 +953,9 @@ def download_csv(df, filename, key):
 
     st.download_button(
         "Download CSV",
-        df.to_csv(index=False).encode("utf-8"),
+        df.to_csv(
+            index=False
+        ).encode("utf-8"),
         filename,
         "text/csv",
         key=key
@@ -811,9 +970,14 @@ def show_confusion_matrix(detail, title):
         labels=[0, 1]
     )
 
-    fig, ax = plt.subplots(figsize=(5, 4))
+    fig, ax = plt.subplots(
+        figsize=(5, 4)
+    )
 
-    im = ax.imshow(cm, cmap="Blues")
+    im = ax.imshow(
+        cm,
+        cmap="Blues"
+    )
 
     ax.set_xticks(
         [0, 1],
@@ -841,10 +1005,15 @@ def show_confusion_matrix(detail, title):
                 color="black"
             )
 
-    fig.colorbar(im, ax=ax)
+    fig.colorbar(
+        im,
+        ax=ax
+    )
+
     fig.tight_layout()
 
     st.pyplot(fig)
+
     plt.close(fig)
 
 
@@ -854,34 +1023,67 @@ def show_roc_curve(detail):
     y_true = detail["y_true"]
 
     if score is None or len(np.unique(y_true)) != 2:
-        st.info("ROC curve is not available for this result.")
+
+        st.info(
+            "ROC curve is not available for this result."
+        )
+
         return
 
-    fpr, tpr, _ = roc_curve(y_true, score)
+    fpr, tpr, _ = roc_curve(
+        y_true,
+        score
+    )
 
-    auc = roc_auc_score(y_true, score)
+    auc = roc_auc_score(
+        y_true,
+        score
+    )
 
-    fig, ax = plt.subplots(figsize=(5, 4))
+    fig, ax = plt.subplots(
+        figsize=(5, 4)
+    )
 
-    ax.plot(fpr, tpr, label=f"AUC = {auc:.4f}")
-    ax.plot([0, 1], [0, 1], "k--")
+    ax.plot(
+        fpr,
+        tpr,
+        label=f"AUC = {auc:.4f}"
+    )
 
-    ax.set_xlabel("False Positive Rate")
-    ax.set_ylabel("True Positive Rate")
-    ax.set_title("ROC Curve")
+    ax.plot(
+        [0, 1],
+        [0, 1],
+        "k--"
+    )
+
+    ax.set_xlabel(
+        "False Positive Rate"
+    )
+
+    ax.set_ylabel(
+        "True Positive Rate"
+    )
+
+    ax.set_title(
+        "ROC Curve"
+    )
+
     ax.legend()
 
     fig.tight_layout()
 
     st.pyplot(fig)
+
     plt.close(fig)
 
 
 # =====================================================
-# SIDEBAR
+# SIDEBAR NAVIGATION
 # =====================================================
 
-st.sidebar.title("Parkinson's Classification")
+st.sidebar.title(
+    "Parkinson's Classification"
+)
 
 page = st.sidebar.radio(
     "Navigation",
@@ -890,6 +1092,7 @@ page = st.sidebar.radio(
         "Model Training",
         "Evaluation",
         "Prediction",
+        "Single Person Testing",
         "Model Comparison",
         "SHAP Explainability"
     ]
@@ -902,7 +1105,9 @@ page = st.sidebar.radio(
 
 if page == "Dashboard":
 
-    st.title("Parkinson's Disease Voice Classification")
+    st.title(
+        "Parkinson's Disease Voice Classification"
+    )
 
     st.write(
         "Machine Learning-Based Parkinson's Disease "
@@ -919,8 +1124,20 @@ if page == "Dashboard":
 
         try:
 
-            st.session_state.main_df = read_data(file)
-            st.success("Main dataset loaded successfully.")
+            current_hash = file_hash(file)
+
+            if (
+                st.session_state.get("main_hash")
+                != current_hash
+            ):
+
+                st.session_state.main_df = read_data(file)
+
+                st.session_state.main_hash = current_hash
+
+            st.success(
+                "Main dataset loaded successfully."
+            )
 
         except Exception as e:
             st.error(str(e))
@@ -935,12 +1152,21 @@ if page == "Dashboard":
 
             a, b, c, d = st.columns(4)
 
-            a.metric("Records", len(df))
-            b.metric("Features", X.shape[1])
+            a.metric(
+                "Records",
+                len(df)
+            )
+
+            b.metric(
+                "Features",
+                X.shape[1]
+            )
 
             c.metric(
                 "Subjects",
-                groups.nunique() if groups is not None else "Not found"
+                groups.nunique()
+                if groups is not None
+                else "Not found"
             )
 
             d.metric(
@@ -948,19 +1174,24 @@ if page == "Dashboard":
                 int(df.isna().sum().sum())
             )
 
-            st.subheader("Dataset Preview")
+            st.subheader(
+                "Dataset Preview"
+            )
 
             st.dataframe(
                 df.head(10),
                 use_container_width=True
             )
 
-            st.subheader("Class Distribution")
+            st.subheader(
+                "Class Distribution"
+            )
 
             distribution = y.value_counts().sort_index()
 
             distribution.index = [
-                "Healthy" if i == 0 else "Parkinson's"
+                "Healthy" if i == 0
+                else "Parkinson's"
                 for i in distribution.index
             ]
 
@@ -974,10 +1205,16 @@ if page == "Dashboard":
                 )
 
         except Exception as e:
-            st.error(f"Dataset error: {e}")
+
+            st.error(
+                f"Dataset error: {e}"
+            )
 
     else:
-        st.info("Upload the main Parkinson's dataset.")
+
+        st.info(
+            "Upload the main Parkinson's dataset."
+        )
 
 
 # =====================================================
@@ -986,7 +1223,9 @@ if page == "Dashboard":
 
 elif page == "Model Training":
 
-    st.title("Model Training")
+    st.title(
+        "Model Training"
+    )
 
     file = st.file_uploader(
         "Training Dataset",
@@ -1019,11 +1258,24 @@ elif page == "Model Training":
 
             a, b, c = st.columns(3)
 
-            a.metric("Training Records", len(X))
-            b.metric("Features", X.shape[1])
-            c.metric("Models", 8)
+            a.metric(
+                "Training Records",
+                len(X)
+            )
 
-            st.subheader("Training Dataset Preview")
+            b.metric(
+                "Features",
+                X.shape[1]
+            )
+
+            c.metric(
+                "Models",
+                8
+            )
+
+            st.subheader(
+                "Training Dataset Preview"
+            )
 
             st.dataframe(
                 st.session_state.train_df.head(8),
@@ -1035,21 +1287,39 @@ elif page == "Model Training":
                 type="primary"
             ):
 
-                with st.spinner("Training all models..."):
+                with st.spinner(
+                    "Training all 8 models..."
+                ):
 
-                    st.session_state.models = train_all(X, y)
+                    fitted = train_all(
+                        X,
+                        y
+                    )
+
+                    st.session_state.models = fitted
 
                     st.session_state.trained = True
 
-                st.success("All 8 models trained successfully.")
+                st.success(
+                    "All 8 models trained successfully."
+                )
 
             if st.session_state.trained:
 
-                st.subheader("Training Status")
+                st.subheader(
+                    "Training Status"
+                )
 
                 status_df = pd.DataFrame({
-                    "Model": list(st.session_state.models.keys()),
-                    "Status": ["Trained"] * len(st.session_state.models)
+
+                    "Model": list(
+                        st.session_state.models.keys()
+                    ),
+
+                    "Status": [
+                        "Trained"
+                    ] * len(st.session_state.models)
+
                 })
 
                 st.dataframe(
@@ -1059,11 +1329,15 @@ elif page == "Model Training":
 
         except Exception as e:
 
-            st.error(f"Training error: {e}")
+            st.error(
+                f"Training error: {e}"
+            )
 
     else:
 
-        st.info("Upload the labelled training dataset.")
+        st.info(
+            "Upload the labelled training dataset."
+        )
 
 
 # =====================================================
@@ -1072,7 +1346,9 @@ elif page == "Model Training":
 
 elif page == "Evaluation":
 
-    st.title("Model Evaluation")
+    st.title(
+        "Model Evaluation"
+    )
 
     file = st.file_uploader(
         "Evaluation Dataset",
@@ -1108,7 +1384,10 @@ elif page == "Evaluation":
                         "Running recording-level evaluation..."
                     ):
 
-                        summary, details = run_random_split(X, y)
+                        summary, details = run_random_split(
+                            X,
+                            y
+                        )
 
                     st.session_state.cv_results[
                         "Recording-Level"
@@ -1125,7 +1404,9 @@ elif page == "Evaluation":
                     ):
 
                         summary, folds, details = run_subject_cv(
-                            X, y, groups
+                            X,
+                            y,
+                            groups
                         )
 
                     st.session_state.cv_results[
@@ -1140,7 +1421,9 @@ elif page == "Evaluation":
                         "Subject-Disjoint"
                     ] = details
 
-                st.success("Evaluation completed successfully.")
+                st.success(
+                    "Evaluation completed successfully."
+                )
 
             key = (
                 "Recording-Level"
@@ -1152,7 +1435,9 @@ elif page == "Evaluation":
 
                 results = st.session_state.cv_results[key]
 
-                st.subheader(key + " Results")
+                st.subheader(
+                    key + " Results"
+                )
 
                 show_metrics(results)
 
@@ -1164,12 +1449,17 @@ elif page == "Evaluation":
 
                 if (
                     key == "Subject-Disjoint"
-                    and "Fold Details" in st.session_state.cv_results
+                    and "Fold Details"
+                    in st.session_state.cv_results
                 ):
 
-                    st.subheader("Individual Fold Results")
+                    st.subheader(
+                        "Individual Fold Results"
+                    )
 
-                    folds = st.session_state.cv_results["Fold Details"]
+                    folds = st.session_state.cv_results[
+                        "Fold Details"
+                    ]
 
                     st.dataframe(
                         folds,
@@ -1182,7 +1472,9 @@ elif page == "Evaluation":
                         "fold_download"
                     )
 
-                st.subheader("Accuracy Comparison")
+                st.subheader(
+                    "Accuracy Comparison"
+                )
 
                 st.bar_chart(
                     results.set_index("Model")[["Accuracy"]]
@@ -1194,26 +1486,37 @@ elif page == "Evaluation":
                     key="evaluation_model"
                 )
 
-                detail = st.session_state.cv_details[key][selected]
+                detail = st.session_state.cv_details[
+                    key
+                ][selected]
 
-                st.subheader("Confusion Matrix")
+                st.subheader(
+                    "Confusion Matrix"
+                )
 
                 show_confusion_matrix(
                     detail,
                     selected + " Confusion Matrix"
                 )
 
-                st.subheader("ROC Curve")
+                st.subheader(
+                    "ROC Curve"
+                )
 
                 show_roc_curve(detail)
 
-                st.subheader("Classification Report")
+                st.subheader(
+                    "Classification Report"
+                )
 
                 report = classification_report(
                     detail["y_true"],
                     detail["y_pred"],
                     labels=[0, 1],
-                    target_names=["Healthy", "Parkinson's"],
+                    target_names=[
+                        "Healthy",
+                        "Parkinson's"
+                    ],
                     output_dict=True,
                     zero_division=0
                 )
@@ -1225,11 +1528,15 @@ elif page == "Evaluation":
 
         except Exception as e:
 
-            st.error(f"Evaluation error: {e}")
+            st.error(
+                f"Evaluation error: {e}"
+            )
 
     else:
 
-        st.info("Upload a labelled evaluation dataset.")
+        st.info(
+            "Upload a labelled evaluation dataset."
+        )
 
 
 # =====================================================
@@ -1238,11 +1545,16 @@ elif page == "Evaluation":
 
 elif page == "Prediction":
 
-    st.title("Prediction")
+    st.title(
+        "Prediction"
+    )
 
     if not st.session_state.trained:
 
-        st.warning("Train all models first.")
+        st.warning(
+            "Train all models first."
+        )
+
         st.stop()
 
     files = st.file_uploader(
@@ -1275,14 +1587,19 @@ elif page == "Prediction":
                     st.session_state.X_train.columns
                 )
 
-                Xtest = align_features(Xtest, features)
+                Xtest = align_features(
+                    Xtest,
+                    features
+                )
 
                 predictions = {}
                 scores = {}
 
                 for name, model in st.session_state.models.items():
 
-                    pred = model.predict(Xtest).astype(int)
+                    pred = model.predict(
+                        Xtest
+                    ).astype(int)
 
                     score = score_vector(
                         model,
@@ -1320,19 +1637,26 @@ elif page == "Prediction":
 
                             "Confidence (%)": (
                                 float(confidence[i] * 100)
-                                if not np.isnan(confidence[i])
+                                if score is not None
                                 else np.nan
                             )
                         })
 
                 table = pd.DataFrame({
-                    "Record": np.arange(1, len(Xtest) + 1)
+
+                    "Record": np.arange(
+                        1,
+                        len(Xtest) + 1
+                    )
+
                 })
 
                 for name, pred in predictions.items():
 
                     table[name] = [
-                        "Parkinson's" if v == 1 else "Healthy"
+                        "Parkinson's"
+                        if v == 1
+                        else "Healthy"
                         for v in pred
                     ]
 
@@ -1351,11 +1675,15 @@ elif page == "Prediction":
                 if ytest is not None:
 
                     table["Actual Status"] = [
-                        "Parkinson's" if v == 1 else "Healthy"
+                        "Parkinson's"
+                        if v == 1
+                        else "Healthy"
                         for v in ytest
                     ]
 
-                st.subheader(file.name)
+                st.subheader(
+                    file.name
+                )
 
                 st.dataframe(
                     table,
@@ -1379,23 +1707,35 @@ elif page == "Prediction":
                             )
                         })
 
-                    evaluations[file.name] = pd.DataFrame(rows)
+                    evaluations[file.name] = pd.DataFrame(
+                        rows
+                    )
 
-                    st.subheader("Testing Metrics")
+                    st.subheader(
+                        "Testing Metrics"
+                    )
 
-                    show_metrics(evaluations[file.name])
+                    show_metrics(
+                        evaluations[file.name]
+                    )
 
             except Exception as e:
 
-                st.error(f"{file.name}: {e}")
+                st.error(
+                    f"{file.name}: {e}"
+                )
 
         if outputs:
 
-            st.session_state.predictions = pd.DataFrame(outputs)
+            st.session_state.predictions = pd.DataFrame(
+                outputs
+            )
 
             st.session_state.test_evaluations = evaluations
 
-            st.subheader("All Model Predictions")
+            st.subheader(
+                "All Model Predictions"
+            )
 
             st.dataframe(
                 st.session_state.predictions,
@@ -1410,12 +1750,369 @@ elif page == "Prediction":
 
 
 # =====================================================
+# SINGLE PERSON TESTING
+# =====================================================
+
+elif page == "Single Person Testing":
+
+    st.title(
+        "Single Person Parkinson's Testing"
+    )
+
+    st.write(
+        "Upload one person's voice feature data "
+        "to predict Parkinson's Disease or Healthy."
+    )
+
+    st.info(
+        "Upload one CSV record containing the same "
+        "22 numeric voice features used during training."
+    )
+
+    if not st.session_state.trained:
+
+        st.warning(
+            "Please train all 8 models first."
+        )
+
+        st.stop()
+
+    file = st.file_uploader(
+        "Upload One Person's Voice Feature CSV",
+        type=["csv"],
+        key="single_person_upload"
+    )
+
+    if file:
+
+        try:
+
+            df = read_data(file)
+
+            # Exactly one record is required.
+
+            if len(df) != 1:
+
+                st.error(
+                    "Please upload a CSV containing "
+                    "exactly ONE person's record."
+                )
+
+                st.stop()
+
+            # Prepare uploaded data.
+
+            Xtest, _, _ = prepare_data(
+                df,
+                require_target=False
+            )
+
+            features = list(
+                st.session_state.X_train.columns
+            )
+
+            # Check required features before alignment.
+
+            missing_features = [
+                col for col in features
+                if col not in Xtest.columns
+            ]
+
+            if missing_features:
+
+                st.error(
+                    "Some required training features "
+                    "are missing from the uploaded CSV."
+                )
+
+                st.write(
+                    "Missing features:",
+                    missing_features
+                )
+
+                st.stop()
+
+            Xtest = align_features(
+                Xtest,
+                features
+            )
+
+            st.subheader(
+                "Uploaded Person's Voice Features"
+            )
+
+            st.dataframe(
+                Xtest,
+                use_container_width=True
+            )
+
+            st.caption(
+                f"Records: 1 | Features: {Xtest.shape[1]}"
+            )
+
+            if st.button(
+                "Predict Parkinson's Status",
+                type="primary",
+                key="single_predict_button"
+            ):
+
+                results = []
+                predictions = []
+                score_values = []
+
+                # Run all 8 models.
+
+                with st.spinner(
+                    "Analyzing voice features with all 8 models..."
+                ):
+
+                    for name, model in (
+                        st.session_state.models.items()
+                    ):
+
+                        pred = int(
+                            model.predict(Xtest)[0]
+                        )
+
+                        score = score_vector(
+                            model,
+                            Xtest,
+                            name
+                        )
+
+                        if score is not None:
+
+                            score_value = float(
+                                score[0]
+                            )
+
+                        else:
+
+                            score_value = np.nan
+
+                        confidence = (
+                            score_value
+                            if pred == 1
+                            else 1 - score_value
+                        )
+
+                        predictions.append(pred)
+                        score_values.append(score_value)
+
+                        results.append({
+
+                            "Model": name,
+
+                            "Prediction": (
+                                "Parkinson's"
+                                if pred == 1
+                                else "Healthy"
+                            ),
+
+                            "Parkinson's Score (%)": (
+                                round(
+                                    score_value * 100,
+                                    2
+                                )
+                                if np.isfinite(score_value)
+                                else np.nan
+                            ),
+
+                            "Confidence (%)": (
+                                round(
+                                    confidence * 100,
+                                    2
+                                )
+                                if np.isfinite(confidence)
+                                else np.nan
+                            )
+                        })
+
+                result_df = pd.DataFrame(
+                    results
+                )
+
+                # Calculate majority result.
+
+                parkinson_votes = sum(
+                    predictions
+                )
+
+                healthy_votes = (
+                    len(predictions) - parkinson_votes
+                )
+
+                if parkinson_votes > healthy_votes:
+
+                    final_prediction = "Parkinson's"
+
+                elif healthy_votes > parkinson_votes:
+
+                    final_prediction = "Healthy"
+
+                else:
+
+                    final_prediction = "No Majority"
+
+                agreement = (
+                    max(
+                        parkinson_votes,
+                        healthy_votes
+                    ) / len(predictions)
+                ) * 100
+
+                # Store results.
+
+                st.session_state.single_result = {
+                    "prediction": final_prediction,
+                    "agreement": agreement,
+                    "parkinson_votes": parkinson_votes,
+                    "healthy_votes": healthy_votes,
+                    "results": result_df
+                }
+
+            # Display saved prediction.
+
+            saved = st.session_state.single_result
+
+            if saved is not None:
+
+                st.divider()
+
+                st.subheader(
+                    "Final Prediction Result"
+                )
+
+                col1, col2, col3 = st.columns(3)
+
+                col1.metric(
+                    "Predicted Class",
+                    saved["prediction"]
+                )
+
+                col2.metric(
+                    "Model Agreement",
+                    f'{saved["agreement"]:.2f}%'
+                )
+
+                col3.metric(
+                    "Parkinson's Votes",
+                    f'{saved["parkinson_votes"]}/8'
+                )
+
+                if saved["prediction"] == "Parkinson's":
+
+                    st.warning(
+                        "The majority of the trained models "
+                        "predict Parkinson's."
+                    )
+
+                elif saved["prediction"] == "Healthy":
+
+                    st.success(
+                        "The majority of the trained models "
+                        "predict Healthy."
+                    )
+
+                else:
+
+                    st.info(
+                        "The models are equally divided. "
+                        "There is no majority prediction."
+                    )
+
+                # Individual model predictions.
+
+                st.subheader(
+                    "Individual Model Predictions"
+                )
+
+                st.dataframe(
+                    saved["results"],
+                    use_container_width=True
+                )
+
+                # Score comparison chart.
+
+                st.subheader(
+                    "Parkinson's Score Comparison"
+                )
+
+                st.caption(
+                    "For Hard Voting, the score represents "
+                    "the proportion of positive base-model votes. "
+                    "For other models, it represents the predicted "
+                    "class probability."
+                )
+
+                chart_df = saved["results"][
+                    [
+                        "Model",
+                        "Parkinson's Score (%)"
+                    ]
+                ].dropna()
+
+                if not chart_df.empty:
+
+                    st.bar_chart(
+                        chart_df.set_index("Model")
+                    )
+
+                # Agreement chart.
+
+                st.subheader(
+                    "Model Agreement"
+                )
+
+                agreement_df = pd.DataFrame({
+
+                    "Class": [
+                        "Healthy",
+                        "Parkinson's"
+                    ],
+
+                    "Votes": [
+                        saved["healthy_votes"],
+                        saved["parkinson_votes"]
+                    ]
+
+                })
+
+                st.bar_chart(
+                    agreement_df.set_index("Class")
+                )
+
+                # Download result.
+
+                download_csv(
+                    saved["results"],
+                    "single_person_prediction.csv",
+                    "single_person_download"
+                )
+
+                st.info(
+                    "This result is an ML-based research "
+                    "prediction, not a medical diagnosis. "
+                    "Clinical confirmation requires a "
+                    "qualified medical professional."
+                )
+
+        except Exception as e:
+
+            st.error(
+                f"Single Person Prediction Error: {e}"
+            )
+
+
+# =====================================================
 # MODEL COMPARISON
 # =====================================================
 
 elif page == "Model Comparison":
 
-    st.title("Model Comparison")
+    st.title(
+        "Model Comparison"
+    )
 
     options = [
         k for k in [
@@ -1432,11 +2129,17 @@ elif page == "Model Comparison":
             options
         )
 
-        results = st.session_state.cv_results[selected]
+        results = st.session_state.cv_results[
+            selected
+        ]
 
-        st.subheader(selected + " Comparison")
+        st.subheader(
+            selected + " Comparison"
+        )
 
-        show_metrics(results)
+        show_metrics(
+            results
+        )
 
         chart_cols = [
             c for c in [
@@ -1453,11 +2156,15 @@ elif page == "Model Comparison":
 
     if st.session_state.test_evaluations:
 
-        st.subheader("Testing Dataset Comparison")
+        st.subheader(
+            "Testing Dataset Comparison"
+        )
 
         filename = st.selectbox(
             "Testing File",
-            list(st.session_state.test_evaluations)
+            list(
+                st.session_state.test_evaluations
+            )
         )
 
         show_metrics(
@@ -1466,7 +2173,9 @@ elif page == "Model Comparison":
 
     if not options and not st.session_state.test_evaluations:
 
-        st.info("Run an evaluation or prediction first.")
+        st.info(
+            "Run an evaluation or prediction first."
+        )
 
 
 # =====================================================
@@ -1475,19 +2184,28 @@ elif page == "Model Comparison":
 
 elif page == "SHAP Explainability":
 
-    st.title("SHAP Explainability")
+    st.title(
+        "SHAP Explainability"
+    )
 
     if not st.session_state.trained:
 
-        st.warning("Train all models first.")
+        st.warning(
+            "Train all models first."
+        )
+
         st.stop()
 
     try:
+
         import shap
 
     except ImportError:
 
-        st.error("Install SHAP using: pip install shap")
+        st.error(
+            "Install SHAP using: pip install shap"
+        )
+
         st.stop()
 
     name = st.selectbox(
@@ -1520,13 +2238,28 @@ elif page == "SHAP Explainability":
                 st.session_state.X_train.columns
             )
 
+            missing_features = [
+                col for col in features
+                if col not in Xtest.columns
+            ]
+
+            if missing_features:
+
+                raise ValueError(
+                    "Missing required features: "
+                    + ", ".join(missing_features)
+                )
+
             Xtest = align_features(
                 Xtest,
                 features
             ).head(5)
 
             background = st.session_state.X_train.sample(
-                min(12, len(st.session_state.X_train)),
+                min(
+                    12,
+                    len(st.session_state.X_train)
+                ),
                 random_state=42
             )
 
@@ -1548,9 +2281,13 @@ elif page == "SHAP Explainability":
                 if score is not None:
                     return score
 
-                return model.predict(frame).astype(float)
+                return model.predict(
+                    frame
+                ).astype(float)
 
-            with st.spinner("Calculating SHAP values..."):
+            with st.spinner(
+                "Calculating SHAP values..."
+            ):
 
                 explainer = shap.KernelExplainer(
                     predict_fn,
@@ -1600,19 +2337,26 @@ elif page == "SHAP Explainability":
                 "importance": importance,
                 "values": values,
                 "data": Xtest
+
             }
 
-            st.success("SHAP explanation generated successfully.")
+            st.success(
+                "SHAP explanation generated successfully."
+            )
 
         except Exception as e:
 
-            st.error(f"SHAP error: {e}")
+            st.error(
+                f"SHAP error: {e}"
+            )
 
     result = st.session_state.shap_result
 
     if result and result["model"] == name:
 
-        st.subheader("Feature Importance")
+        st.subheader(
+            "Feature Importance"
+        )
 
         st.dataframe(
             result["importance"],
@@ -1621,22 +2365,32 @@ elif page == "SHAP Explainability":
 
         top = result["importance"].head(15).iloc[::-1]
 
-        fig, ax = plt.subplots(figsize=(8, 5))
+        fig, ax = plt.subplots(
+            figsize=(8, 5)
+        )
 
         ax.barh(
             top["Feature"],
             top["Mean Absolute SHAP"]
         )
 
-        ax.set_xlabel("Mean Absolute SHAP Value")
-        ax.set_title("Top 15 Important Features")
+        ax.set_xlabel(
+            "Mean Absolute SHAP Value"
+        )
+
+        ax.set_title(
+            "Top 15 Important Features"
+        )
 
         fig.tight_layout()
 
         st.pyplot(fig)
+
         plt.close(fig)
 
-        st.subheader("SHAP Summary Plot")
+        st.subheader(
+            "SHAP Summary Plot"
+        )
 
         try:
 
